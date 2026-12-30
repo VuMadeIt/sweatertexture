@@ -16,10 +16,56 @@ export function cellAverages(data, cols, rows, k) {
   return out;
 }
 
+function cornerColour(cells, cols, rows) {
+  const corners = [0, cols - 1, (rows - 1) * cols, rows * cols - 1].map((i) => cells[i]);
+  return [0, 1, 2, 3].map((j) => corners.reduce((s, p) => s + p[j], 0) / 4);
+}
+const differs = (p, bg, threshold) =>
+  p[3] >= 128 && (bg[3] < 128 || Math.hypot(p[0] - bg[0], p[1] - bg[1], p[2] - bg[2]) / 441.7 > threshold);
+
 // A square is part of the design when it's opaque and differs enough from the background (the corner squares).
 export function inkMask(cells, cols, rows, threshold) {
-  const corners = [0, cols - 1, (rows - 1) * cols, rows * cols - 1].map((i) => cells[i]);
-  const bg = [0, 1, 2, 3].map((j) => corners.reduce((s, p) => s + p[j], 0) / 4);
-  return cells.map(([r, g, b, a]) =>
-    a >= 128 && (bg[3] < 128 || Math.hypot(r - bg[0], g - bg[1], b - bg[2]) / 441.7 > threshold));
+  const bg = cornerColour(cells, cols, rows);
+  return cells.map((p) => differs(p, bg, threshold));
+}
+
+// A true picture colour for each design square. Averages mix neighbours at the edges, which no yarn matches.
+export function inkColours(data, cells, ink, cols, rows, k, threshold) {
+  const bg = cornerColour(cells, cols, rows);
+  return cells.flatMap((avg, i) => {
+    if (!ink[i]) return [];
+    const top = Math.floor(i / cols) * k, left = (i % cols) * k;
+    const samples = [];
+    for (let y = top; y < top + k; y++)
+      for (let x = left; x < left + k; x++) {
+        const at = (y * cols * k + x) * 4, p = [...data.slice(at, at + 4)];
+        if (differs(p, bg, threshold)) samples.push(p);
+      }
+    if (!samples.length) return [avg.slice(0, 3)];
+    const mean = [0, 1, 2].map((j) => samples.reduce((s, p) => s + p[j], 0) / samples.length);
+    const gap = (p) => Math.hypot(p[0] - mean[0], p[1] - mean[1], p[2] - mean[2]);
+    return [samples.reduce((best, p) => (gap(p) < gap(best) ? p : best)).slice(0, 3)];
+  });
+}
+
+// Real sweaters use a handful of yarns, so reduce the picture's stitches to `count` colours (k-means).
+export function pickYarns(colours, count) {
+  if (!colours.length) return [];
+  const dist = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  const nearest = (p, yarns) => yarns.reduce((best, y, i) => (dist(p, y) < dist(p, yarns[best]) ? i : best), 0);
+  const mean = (list) => [0, 1, 2].map((j) => list.reduce((s, p) => s + p[j], 0) / list.length);
+  // start from the average, then keep adding the colour least like the yarns so far
+  let yarns = [mean(colours)];
+  while (yarns.length < count) {
+    const gaps = colours.map((p) => dist(p, yarns[nearest(p, yarns)]));
+    const far = gaps.reduce((best, g, i) => (g > gaps[best] ? i : best), 0);
+    if (gaps[far] < 1) break;
+    yarns.push(colours[far].slice(0, 3));
+  }
+  for (let pass = 0; pass < 8; pass++) {
+    const groups = yarns.map(() => []);
+    for (const p of colours) groups[nearest(p, yarns)].push(p);
+    yarns = yarns.map((y, i) => (groups[i].length ? mean(groups[i]) : y));
+  }
+  return colours.map((p) => yarns[nearest(p, yarns)]);
 }
