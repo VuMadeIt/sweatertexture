@@ -9,5 +9,5 @@
     "start": "npx --yes serve . -p 5188",
     "dev": "npx --yes serve . -p 5188"
   },
-  "license": "ISC"
+  "license": "MIT"
 }
